@@ -25,3 +25,16 @@ COPIAS DE SEGURIDAD
 - Para recuperar el progreso, tocá "Importar una copia anterior" y elegí el archivo JSON.
 - Importar reemplaza la lista actual. Exportá primero tu lista actual si querés conservarla.
 - VISTO muestra un recordatorio aproximadamente cada 30 días al abrir la app. No puede ejecutar recordatorios mensuales en segundo plano cuando está cerrada.
+
+
+IMPORTAR HISTORIAL DE NETFLIX
+- En Mi perfil, usá "Seleccionar archivo CSV" y elegí el archivo de actividad de visualización descargado desde Netflix.
+- VISTO reconoce títulos con formato "Nombre de serie: Season N: Nombre del episodio" y busca coincidencias exactas en TVmaze.
+- Solo importa episodios que logra identificar de forma exacta. Los episodios/series sin coincidencia quedan sin importar.
+- Netflix registra reproducciones, no confirma que un episodio se haya terminado. Revisá el resumen antes de confirmar.
+- El archivo se procesa en el navegador y no se solicita la contraseña de Netflix.
+- Importar agrega episodios vistos y conserva el progreso previo; no reemplaza tu lista.
+
+INICIO Y EPISODIOS DISPONIBLES
+- "Continuar viendo" y "Disponibles para ver" muestran únicamente episodios estrenados que todavía no marcaste como vistos.
+- Los episodios futuros permanecen en Próximos estrenos y Calendario.

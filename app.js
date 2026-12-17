@@ -34,7 +34,7 @@ function aired(ep) {
   if (!ep.airdate) return false;
   const today = new Date(); today.setHours(0,0,0,0);
   const d = new Date(`${ep.airdate}T00:00:00`);
-  return d < today;
+  return d <= today;
 }
 function releaseText(ep) {
   if (!ep.airdate && !ep.airstamp) return "Fecha no informada";
@@ -43,6 +43,12 @@ function releaseText(ep) {
   const formatted = new Intl.DateTimeFormat("es-AR", opts).format(d);
   if (ep.airdate && !ep.airstamp && ep.airdate === new Date().toISOString().slice(0,10)) return "Estrena hoy · horario no informado";
   return aired(ep) ? `Disponible desde ${formatted}` : `Se estrena ${formatted}`;
+}
+function isReleasedEpisode(s, ep) {
+  return aired(ep) || (s.status === "Ended" && !ep.airdate && !ep.airstamp);
+}
+function availableUnwatchedEpisodes(s) {
+  return (s.episodes || []).filter(ep => isReleasedEpisode(s, ep) && !s.watched?.includes(key(ep)));
 }
 function statusOf(s) {
   const total = s.episodes?.length || 0;
@@ -71,7 +77,8 @@ function announcements(upcoming) {
   const items = [];
   series.forEach(s => (s.episodes || []).forEach(ep => {
     const isAired = aired(ep), isWatched = s.watched?.includes(key(ep));
-    if (upcoming ? (!isAired && (ep.airdate || ep.airstamp)) : (isAired && !isWatched)) {
+    const isReleased = isReleasedEpisode(s, ep);
+    if (upcoming ? (!isAired && (ep.airdate || ep.airstamp)) : (isReleased && !isWatched)) {
       items.push({ s, ep });
     }
   }));
@@ -165,11 +172,174 @@ function checkMonthlyBackupReminder() {
     }, 1800);
   }
 }
+function parseCSV(text) {
+  const rows = [];
+  let row = [], field = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(field); field = ""; }
+    else if (c === '\n') { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (c !== '\r') field += c;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  if (!rows.length) return [];
+  const headers = rows.shift().map(h => h.replace(/^\uFEFF/, "").trim().toLowerCase());
+  return rows.filter(r => r.some(v => v.trim())).map(r => Object.fromEntries(headers.map((h,i)=>[h,(r[i] || "").trim()])));
+}
+function normalizeTitle(value="") {
+  return String(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+}
+function netflixEpisodeParts(title="") {
+  const match = String(title).match(/^(.*?):\s*Season\s*(\d+)\s*:\s*(.+)$/i);
+  if (!match) return null;
+  return { showName: match[1].trim(), season: Number(match[2]), episodeName: match[3].trim() };
+}
+async function importNetflixCSV(file) {
+  if (!file) return;
+  toast("Leyendo historial de Netflix…");
+  try {
+    const rows = parseCSV(await file.text());
+    if (!rows.length || !rows.some(r => "title" in r)) {
+      toast("No parece ser el CSV de actividad de Netflix."); return;
+    }
+
+    const grouped = new Map();
+    rows.forEach(row => {
+      const parts = netflixEpisodeParts(row.title || "");
+      if (!parts || !parts.showName || !parts.episodeName) return;
+      const id = normalizeTitle(parts.showName);
+      if (!grouped.has(id)) grouped.set(id, { name: parts.showName, entries: [] });
+      grouped.get(id).entries.push(parts);
+    });
+    if (!grouped.size) {
+      toast("No encontramos episodios con formato de serie en ese CSV."); return;
+    }
+
+    // Work on a separate copy. Cancelling the confirmation must leave VISTO untouched.
+    const stagedSeries = series.map(s => ({
+      ...s,
+      episodes: Array.isArray(s.episodes) ? [...s.episodes] : [],
+      watched: Array.isArray(s.watched) ? [...s.watched] : []
+    }));
+
+    let matchedSeries = 0, matchedEpisodes = 0, unmatchedSeries = 0, unmatchedEpisodes = 0;
+
+    for (const group of grouped.values()) {
+      try {
+        const searchRes = await fetch(`${API}/search/shows?q=${encodeURIComponent(group.name)}`);
+        if (!searchRes.ok) throw new Error("search");
+        const results = await searchRes.json();
+        const exact = results.find(x => normalizeTitle(x.show.name) === normalizeTitle(group.name));
+        if (!exact) {
+          unmatchedSeries++;
+          unmatchedEpisodes += group.entries.length;
+          continue;
+        }
+
+        const detailRes = await fetch(`${API}/shows/${exact.show.id}?embed=episodes`);
+        if (!detailRes.ok) throw new Error("detail");
+        const d = await detailRes.json();
+        const episodes = (d._embedded?.episodes || [])
+          .filter(e => e.season > 0 && e.number != null)
+          .map(e => ({
+            season: e.season, number: e.number,
+            name: e.name || `Episodio ${e.number}`,
+            airdate: e.airdate, airtime: e.airtime, airstamp: e.airstamp
+          }));
+
+        if (!episodes.length) {
+          unmatchedSeries++;
+          unmatchedEpisodes += group.entries.length;
+          continue;
+        }
+
+        let local = stagedSeries.find(s => s.tvMazeID === d.id);
+        if (!local) {
+          local = {
+            localId: (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`),
+            tvMazeID: d.id, name: d.name,
+            image: d.image?.original || d.image?.medium || "",
+            platform: d.webChannel?.name || d.network?.name || "Plataforma no informada",
+            synopsis: plain(d.summary || "Sin sinopsis disponible."),
+            status: d.status, episodes, watched: []
+          };
+          stagedSeries.push(local);
+        } else {
+          local.name = d.name;
+          local.image = d.image?.original || d.image?.medium || local.image;
+          local.platform = d.webChannel?.name || d.network?.name || local.platform;
+          local.synopsis = plain(d.summary || local.synopsis);
+          local.status = d.status;
+          // Refresh episode metadata while preserving all existing watched keys.
+          local.episodes = episodes;
+          local.watched = Array.isArray(local.watched) ? local.watched : [];
+        }
+
+        let groupMatches = 0;
+        group.entries.forEach(entry => {
+          const candidates = episodes.filter(ep => ep.season === entry.season);
+          let ep = candidates.find(item => normalizeTitle(item.name) === normalizeTitle(entry.episodeName));
+          const numeric = entry.episodeName.match(/^(?:episode|ep\.?|episodio)\s*(\d+)$/i);
+          if (!ep && numeric) ep = candidates.find(item => item.number === Number(numeric[1]));
+          if (ep) {
+            const episodeKey = key(ep);
+            if (!local.watched.includes(episodeKey)) local.watched.push(episodeKey);
+            groupMatches++;
+          } else {
+            unmatchedEpisodes++;
+          }
+        });
+
+        if (groupMatches) {
+          matchedSeries++;
+          matchedEpisodes += groupMatches;
+        } else {
+          unmatchedSeries++;
+        }
+      } catch (error) {
+        console.warn("No se pudo importar la serie", group.name, error);
+        unmatchedSeries++;
+        unmatchedEpisodes += group.entries.length;
+      }
+    }
+
+    if (!matchedEpisodes) {
+      toast("No encontramos coincidencias exactas. No se modificó tu progreso.");
+      return;
+    }
+
+    const ok = confirm(
+      `Encontramos ${matchedEpisodes} episodios coincidentes en ${matchedSeries} series.\n\n` +
+      `No se pudieron reconocer ${unmatchedEpisodes} episodios de ${unmatchedSeries} series.\n\n` +
+      `Netflix registra reproducciones y no confirma que hayas terminado cada episodio.\n\n` +
+      `¿Querés agregar los episodios coincidentes a tu progreso?`
+    );
+    if (!ok) {
+      toast("Importación cancelada. Tu lista sigue igual.");
+      return;
+    }
+
+    series = stagedSeries;
+    save();
+    render();
+    toast(`Importados ${matchedEpisodes} episodios de Netflix.`);
+  } catch (error) {
+    console.error(error);
+    toast("No pudimos leer el CSV. Revisá que sea el historial de Netflix.");
+  }
+}
+
 function render() {
   const view = document.getElementById("view");
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === currentTab));
   if (currentTab === "home") {
-    const watching = series.filter(s => statusOf(s) === "Viendo");
+    const watching = series.filter(s => availableUnwatchedEpisodes(s).length > 0);
     const available = announcements(false), next = announcements(true);
     view.innerHTML = `<section><h1>Hola 👋</h1><p class="sub">¿Qué vas a ver hoy?</p></section>
       <section class="section"><h2>Continuar viendo</h2>${watching.length ? watching.map(row).join("") : empty("Todavía no empezaste ninguna serie.")}</section>
@@ -208,6 +378,15 @@ function render() {
           <input id="backupFile" type="file" accept=".json,application/json" hidden>
         </div>
         <p class="small-note">Te recordaremos revisar tu copia aproximadamente una vez al mes cuando abras VISTO. El recordatorio no se ejecuta si la aplicación está cerrada.</p>
+      </section>
+      <section class="section backup-section">
+        <h2>Importar historial de Netflix</h2>
+        <div class="backup-card">
+          <div class="backup-heading"><span class="backup-icon">⇧</span><div><strong>Traé tus series vistas</strong><div class="meta">Seleccioná el CSV de actividad de visualización descargado desde Netflix.</div></div></div>
+          <button class="primary-btn full" id="importNetflixCSV">Seleccionar archivo CSV</button>
+          <input id="netflixCsvFile" type="file" accept=".csv,text/csv,application/vnd.ms-excel" hidden>
+          <p class="small-note" style="margin:12px 0 0">VISTO intenta reconocer series, temporadas y episodios por coincidencia exacta con TVmaze. Netflix registra reproducciones, no confirma que hayas terminado cada episodio. Revisá el resultado antes de importar. El archivo se procesa en tu dispositivo; no necesitamos tu contraseña.</p>
+        </div>
       </section>
       <p class="small-note">VISTO guarda tu lista y progreso en este dispositivo. Fuente de datos: TVmaze.</p>`;
   }
@@ -337,10 +516,15 @@ document.getElementById("view").addEventListener("click",e=>{
   if(open) openDetail(open.dataset.open);
   if(e.target.closest("#exportBackup")) exportBackup();
   if(e.target.closest("#importBackup")) document.getElementById("backupFile")?.click();
+  if(e.target.closest("#importNetflixCSV")) document.getElementById("netflixCsvFile")?.click();
 });
 document.getElementById("view").addEventListener("change", e => {
   if(e.target.id === "backupFile" && e.target.files?.[0]) {
     importBackup(e.target.files[0]);
+    e.target.value = "";
+  }
+  if(e.target.id === "netflixCsvFile" && e.target.files?.[0]) {
+    importNetflixCSV(e.target.files[0]);
     e.target.value = "";
   }
 });
