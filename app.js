@@ -1,3 +1,4 @@
+
 const API = "https://api.tvmaze.com";
 const STORAGE_KEY = "visto-pwa-series-v1";
 const BACKUP_DATE_KEY = "visto-pwa-last-backup-v1";
@@ -150,7 +151,7 @@ async function importBackup(file) {
     const when = date && !Number.isNaN(date.getTime())
       ? new Intl.DateTimeFormat("es-AR", { dateStyle:"medium", timeStyle:"short" }).format(date)
       : "fecha desconocida";
-    const ok = confirm(`La copia contiene ${data.series.length} series y fue creada el ${when}.\\n\\nImportarla reemplazará tu lista actual de VISTO. Antes, asegurate de haber exportado una copia de tu lista actual. ¿Querés continuar?`);
+    const ok = confirm(`La copia contiene ${data.series.length} series y fue creada el ${when}.\n\nImportarla reemplazará tu lista actual de VISTO. Antes, asegurate de haber exportado una copia de tu lista actual. ¿Querés continuar?`);
     if (!ok) return;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data.series));
     series = data.series;
@@ -196,9 +197,13 @@ function normalizeTitle(value="") {
     .replace(/&/g, "and").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
 }
 function netflixEpisodeParts(title="") {
-  const match = String(title).match(/^(.*?):\s*Season\s*(\d+)\s*:\s*(.+)$/i);
+  const match = String(title).trim().match(/^(.*?):\s*(?:temporada|season)\s*(\d+)\s*:\s*(.+)$/i);
   if (!match) return null;
-  return { showName: match[1].trim(), season: Number(match[2]), episodeName: match[3].trim() };
+  return {
+    showName: match[1].trim(),
+    season: Number(match[2]),
+    episodeName: match[3].trim()
+  };
 }
 async function importNetflixCSV(file) {
   if (!file) return;
@@ -212,16 +217,17 @@ async function importNetflixCSV(file) {
     const grouped = new Map();
     rows.forEach(row => {
       const parts = netflixEpisodeParts(row.title || "");
+      // Las películas y otras entradas que no sean episodios se descartan.
       if (!parts || !parts.showName || !parts.episodeName) return;
       const id = normalizeTitle(parts.showName);
       if (!grouped.has(id)) grouped.set(id, { name: parts.showName, entries: [] });
       grouped.get(id).entries.push(parts);
     });
     if (!grouped.size) {
-      toast("No encontramos episodios con formato de serie en ese CSV."); return;
+      toast("No encontramos episodios de series en ese CSV. Las películas se ignoran.");
+      return;
     }
 
-    // Work on a separate copy. Cancelling the confirmation must leave VISTO untouched.
     const stagedSeries = series.map(s => ({
       ...s,
       episodes: Array.isArray(s.episodes) ? [...s.episodes] : [],
@@ -276,7 +282,6 @@ async function importNetflixCSV(file) {
           local.platform = d.webChannel?.name || d.network?.name || local.platform;
           local.synopsis = plain(d.summary || local.synopsis);
           local.status = d.status;
-          // Refresh episode metadata while preserving all existing watched keys.
           local.episodes = episodes;
           local.watched = Array.isArray(local.watched) ? local.watched : [];
         }
