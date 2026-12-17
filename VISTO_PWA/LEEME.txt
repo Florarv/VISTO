@@ -1,0 +1,19 @@
+VISTO PWA — primera versión web
+
+ARCHIVOS:
+- index.html: estructura
+- styles.css: diseño adaptable a iPhone
+- app.js: búsqueda TVmaze, lista, seguimiento y calendario
+- manifest.webmanifest: instalación como web app
+- sw.js: caché básica para abrir la interfaz sin conexión
+- icon.svg: icono provisional
+
+IMPORTANTE:
+1. Esta versión es una reconstrucción web de la app SwiftUI, no convierte el archivo Swift automáticamente.
+2. Los datos de series y el progreso se guardan localmente en el navegador de este dispositivo (localStorage).
+3. TVmaze se consulta por internet. Las fechas son datos de emisión publicados por TVmaze; no garantizan la hora exacta de publicación en cada servicio.
+4. Para instalarla en la pantalla de inicio del iPhone, el sitio debe estar publicado mediante HTTPS.
+5. Esta carpeta no está publicada todavía. No hay URL pública hasta alojarla en un servicio de hosting.
+6. No hay cuentas ni sincronización entre dispositivos en esta primera versión.
+
+Para probar en una Mac, se puede servir esta carpeta desde un servidor local, pero la instalación PWA en iPhone requiere HTTPS y una dirección accesible desde el teléfono.
