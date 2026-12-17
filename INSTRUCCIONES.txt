@@ -1,0 +1,20 @@
+VISTO — actualización del icono para iPhone
+
+Subí estos archivos a la raíz del repositorio, reemplazando los existentes:
+- index.html
+- manifest.webmanifest
+- sw.js
+
+Agregá estos archivos nuevos:
+- apple-touch-icon.png
+- icon-192.png
+- icon-512.png
+
+No reemplaces app.js ni styles.css. No borres los datos del navegador.
+
+Cuando GitHub Pages termine de publicar:
+1. Abrí VISTO en Safari.
+2. Eliminá el acceso directo viejo de la pantalla de inicio.
+3. En Safari, tocá Compartir > Añadir a pantalla de inicio.
+
+No borres el historial ni los datos de sitios web de Safari: eso podría borrar el progreso guardado.
