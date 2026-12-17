@@ -2,8 +2,11 @@
 const API = "https://api.tvmaze.com";
 const STORAGE_KEY = "visto-pwa-series-v1";
 const BACKUP_DATE_KEY = "visto-pwa-last-backup-v1";
+const DISMISSED_KEY = "visto-pwa-dismissed-recommendations-v1";
 
 let series = loadSeries();
+let dismissedRecommendations = loadDismissedRecommendations();
+
 let currentTab = "home";
 let activeFilter = "Viendo";
 let searchTimer = null;
@@ -20,6 +23,38 @@ function loadSeries() {
   } catch {
     return [];
   }
+}
+
+function loadDismissedRecommendations() {
+  try {
+    return JSON.parse(localStorage.getItem(DISMISSED_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function saveDismissedRecommendations() {
+  localStorage.setItem(
+    DISMISSED_KEY,
+    JSON.stringify(dismissedRecommendations)
+  );
+}
+
+function dismissRecommendation(id) {
+  const numericId = Number(id);
+
+  if (!dismissedRecommendations.includes(numericId)) {
+    dismissedRecommendations.push(numericId);
+    saveDismissedRecommendations();
+  }
+
+  const target = document.getElementById("recommendations");
+
+  if (target) {
+    target.innerHTML = renderRecommendations();
+  }
+
+  toast("Serie descartada. Buscando otra sugerencia…");
 }
 
 function save() {
@@ -337,8 +372,13 @@ function trackedIds() {
   return new Set(series.map(s => Number(s.tvMazeID)));
 }
 
+function dismissedIds() {
+  return new Set(dismissedRecommendations.map(Number));
+}
+
 function recommendationCard(show, label = "") {
   const exists = trackedIds().has(Number(show.id));
+  const dismissed = dismissedIds().has(Number(show.id));
 
   const image = show.image?.medium || show.image?.original || "";
   const genres = (show.genres || []).slice(0, 3).join(" · ");
@@ -398,6 +438,14 @@ function recommendationCard(show, label = "") {
           >
             ${exists ? "Ya agregada" : "✓ Ya la vi"}
           </button>
+
+          <button
+            class="recommend-dismiss"
+            data-dismiss="${Number(show.id)}"
+            ${exists || dismissed ? "disabled" : ""}
+          >
+            × No me interesa
+          </button>
         </div>
       </div>
     </article>
@@ -418,6 +466,7 @@ function getSimilarRecommendations() {
   return recommendationPool
     .filter(show =>
       !trackedIds().has(Number(show.id)) &&
+      !dismissedIds().has(Number(show.id)) &&
       (show.genres || []).some(g => genreCounts.has(g))
     )
     .map(show => ({
@@ -437,7 +486,10 @@ function getSimilarRecommendations() {
 
 function getDiscoveryRecommendations() {
   return recommendationPool
-    .filter(show => !trackedIds().has(Number(show.id)))
+    .filter(show =>
+      !trackedIds().has(Number(show.id)) &&
+      !dismissedIds().has(Number(show.id))
+    )
     .sort((a, b) =>
       (b.rating?.average || 0) - (a.rating?.average || 0)
     )
@@ -453,7 +505,7 @@ function renderRecommendations() {
         recommendationCard(show, "PARA VOS")
       ).join("")
     : series.length
-      ? empty("Todavía no encontramos suficientes series de géneros parecidos. Mientras tanto, mirá las sugerencias para descubrir.")
+      ? empty("Por ahora no encontramos más series parecidas. Mirá las sugerencias para descubrir.")
       : `
         <div class="recommend-hint">
           Cuando agregues algunas series a Mi lista, vamos a poder recomendarte otras de géneros similares.
@@ -477,7 +529,7 @@ function renderRecommendations() {
       ${
         discovery.length
           ? discovery.map(show => recommendationCard(show)).join("")
-          : empty("No hay sugerencias disponibles por ahora.")
+          : empty("Ya descartaste todas las sugerencias disponibles por ahora. ¡Probá más tarde!")
       }
     </section>
   `;
@@ -903,8 +955,6 @@ async function addShow(id, markReleasedAsWatched = false) {
       watched: []
     };
 
-    // "Ya la vi" marca solo los episodios que ya se estrenaron.
-    // Los episodios futuros quedan sin marcar.
     if (markReleasedAsWatched) {
       s.watched = eps
         .filter(ep => isReleasedEpisode(s, ep))
@@ -1173,6 +1223,14 @@ document.getElementById("view").addEventListener("click", e => {
   if (filter) {
     activeFilter = filter.dataset.filter;
     render();
+    return;
+  }
+
+  // Descartar una recomendación.
+  const dismiss = e.target.closest("[data-dismiss]");
+
+  if (dismiss) {
+    dismissRecommendation(dismiss.dataset.dismiss);
     return;
   }
 
