@@ -1,5 +1,6 @@
 const API = "https://api.tvmaze.com";
 const STORAGE_KEY = "visto-pwa-series-v1";
+const BACKUP_DATE_KEY = "visto-pwa-last-backup-v1";
 let series = loadSeries();
 let currentTab = "home";
 let activeFilter = "Viendo";
@@ -88,6 +89,82 @@ function announcementCard(x) {
     <div class="meta" style="margin-top:7px">${esc(x.s.platform || "Plataforma no informada")} · ${esc(releaseText(x.ep))}</div>
   </article>`;
 }
+
+function backupStatusText() {
+  const raw = localStorage.getItem(BACKUP_DATE_KEY);
+  if (!raw) return "Todavía no hiciste una copia desde VISTO.";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return "Todavía no hiciste una copia desde VISTO.";
+  return `Última copia exportada: ${new Intl.DateTimeFormat("es-AR", { dateStyle:"medium", timeStyle:"short" }).format(date)}.`;
+}
+function exportBackup() {
+  try {
+    const payload = {
+      app: "VISTO",
+      formatVersion: 1,
+      exportedAt: new Date().toISOString(),
+      series
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type:"application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const date = new Date().toISOString().slice(0,10);
+    a.href = url;
+    a.download = `visto-backup-${date}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    localStorage.setItem(BACKUP_DATE_KEY, new Date().toISOString());
+    const status = document.getElementById("backupStatus");
+    if (status) status.textContent = backupStatusText();
+    toast("Copia de seguridad descargada.");
+  } catch (error) {
+    console.error(error);
+    toast("No pudimos crear la copia. Revisá el espacio disponible.");
+  }
+}
+function validBackup(data) {
+  return data && data.app === "VISTO" && data.formatVersion === 1 &&
+    Array.isArray(data.series) &&
+    data.series.every(s => s && typeof s.name === "string" &&
+      Array.isArray(s.episodes) && Array.isArray(s.watched));
+}
+async function importBackup(file) {
+  if (!file) return;
+  try {
+    const textData = await file.text();
+    const data = JSON.parse(textData);
+    if (!validBackup(data)) {
+      toast("Ese archivo no parece ser una copia válida de VISTO.");
+      return;
+    }
+    const date = data.exportedAt ? new Date(data.exportedAt) : null;
+    const when = date && !Number.isNaN(date.getTime())
+      ? new Intl.DateTimeFormat("es-AR", { dateStyle:"medium", timeStyle:"short" }).format(date)
+      : "fecha desconocida";
+    const ok = confirm(`La copia contiene ${data.series.length} series y fue creada el ${when}.\\n\\nImportarla reemplazará tu lista actual de VISTO. Antes, asegurate de haber exportado una copia de tu lista actual. ¿Querés continuar?`);
+    if (!ok) return;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data.series));
+    series = data.series;
+    render();
+    toast("Copia restaurada correctamente.");
+  } catch (error) {
+    console.error(error);
+    toast("No pudimos leer ese archivo.");
+  }
+}
+function checkMonthlyBackupReminder() {
+  const raw = localStorage.getItem(BACKUP_DATE_KEY);
+  const reference = raw ? new Date(raw) : null;
+  const elapsed = !reference || Number.isNaN(reference.getTime()) ||
+    (Date.now() - reference.getTime() >= 30 * 24 * 60 * 60 * 1000);
+  if (series.length && elapsed) {
+    setTimeout(() => {
+      if (currentTab !== "profile") toast("Recordatorio: hace un tiempo que no guardás una copia de VISTO. Encontrala en Mi perfil.");
+    }, 1800);
+  }
+}
 function render() {
   const view = document.getElementById("view");
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === currentTab));
@@ -121,6 +198,17 @@ function render() {
     view.innerHTML = `<h1>Mi perfil</h1><p class="sub">Tu actividad en VISTO.</p>
       <div class="stat-grid"><div class="stat"><strong>${series.length}</strong><span>Series</span></div><div class="stat"><strong>${watched}</strong><span>Episodios vistos</span></div></div>
       <section class="section"><h2>Tu actividad</h2><div class="card">Viendo <strong style="float:right">${series.filter(s=>statusOf(s)==="Viendo").length}</strong></div><div class="card">Finalizadas <strong style="float:right">${series.filter(s=>statusOf(s)==="Finalizadas").length}</strong></div></section>
+      <section class="section backup-section">
+        <h2>Copias de seguridad</h2>
+        <div class="backup-card">
+          <div class="backup-heading"><span class="backup-icon">↧</span><div><strong>Protegé tu progreso</strong><div class="meta">Guardá tus series y episodios vistos en un archivo.</div></div></div>
+          <div class="backup-status" id="backupStatus">${backupStatusText()}</div>
+          <button class="primary-btn full" id="exportBackup">Exportar copia de seguridad</button>
+          <button class="pill full backup-import" id="importBackup">Importar una copia anterior</button>
+          <input id="backupFile" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p class="small-note">Te recordaremos revisar tu copia aproximadamente una vez al mes cuando abras VISTO. El recordatorio no se ejecuta si la aplicación está cerrada.</p>
+      </section>
       <p class="small-note">VISTO guarda tu lista y progreso en este dispositivo. Fuente de datos: TVmaze.</p>`;
   }
 }
@@ -247,6 +335,14 @@ document.getElementById("view").addEventListener("click",e=>{
   if(add){addShow(Number(add.dataset.add));return;}
   const open=e.target.closest("[data-open]");
   if(open) openDetail(open.dataset.open);
+  if(e.target.closest("#exportBackup")) exportBackup();
+  if(e.target.closest("#importBackup")) document.getElementById("backupFile")?.click();
+});
+document.getElementById("view").addEventListener("change", e => {
+  if(e.target.id === "backupFile" && e.target.files?.[0]) {
+    importBackup(e.target.files[0]);
+    e.target.value = "";
+  }
 });
 document.getElementById("refreshAll").addEventListener("click",async()=>{
   if(!series.length){toast("Todavía no tenés series agregadas.");return;}
@@ -262,3 +358,4 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 }
 render();
+checkMonthlyBackupReminder();

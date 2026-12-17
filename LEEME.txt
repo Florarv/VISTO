@@ -17,3 +17,11 @@ IMPORTANTE:
 6. No hay cuentas ni sincronización entre dispositivos en esta primera versión.
 
 Para probar en una Mac, se puede servir esta carpeta desde un servidor local, pero la instalación PWA en iPhone requiere HTTPS y una dirección accesible desde el teléfono.
+
+
+COPIAS DE SEGURIDAD
+- En Mi perfil, tocá "Exportar copia de seguridad" para descargar un archivo JSON con tus series y episodios vistos.
+- Guardá ese archivo fuera de Safari, por ejemplo en Archivos o iCloud Drive.
+- Para recuperar el progreso, tocá "Importar una copia anterior" y elegí el archivo JSON.
+- Importar reemplaza la lista actual. Exportá primero tu lista actual si querés conservarla.
+- VISTO muestra un recordatorio aproximadamente cada 30 días al abrir la app. No puede ejecutar recordatorios mensuales en segundo plano cuando está cerrada.

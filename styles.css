@@ -66,3 +66,13 @@ h3 { font-size:16px; margin:0; }
 .toast.show { opacity:1; transform:translate(-50%,0); }
 .small-note { color:#999; font-size:11px; line-height:1.45; }
 @media(min-width:600px) { .app-shell { padding-top:35px; } .detail-dialog { margin:auto; border-radius:22px; } }
+
+
+/* Copias de seguridad */
+.backup-card { background:var(--soft); border:1px solid var(--line); border-radius:17px; padding:16px; }
+.backup-heading { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+.backup-heading strong { display:block; font-size:15px; margin-bottom:4px; }
+.backup-icon { width:42px; height:42px; flex:0 0 42px; display:grid; place-items:center; border-radius:13px; background:#fff; font-size:25px; }
+.backup-status { color:var(--muted); font-size:12px; line-height:1.45; margin:12px 0; }
+.backup-import { display:block; width:100%; margin-top:9px; background:#fff; }
+.pill.full { width:100%; }
